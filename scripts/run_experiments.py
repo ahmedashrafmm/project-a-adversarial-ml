@@ -59,36 +59,60 @@ def predict(oracle, x: torch.Tensor) -> torch.Tensor:
     return torch.cat([oracle(x[i:i + 500]) for i in range(0, len(x), 500)])
 
 
-def score(oracle, x, x_adv, y, queries: list[int], seconds: float) -> dict:
-    clean_pred = predict(oracle, x).argmax(1)
-    adv_pred = predict(oracle, x_adv).argmax(1)
+def summarise(x, x_adv, y, clean_pred, adv_pred, queries: list[int], seconds: float) -> dict:
+    """Attack statistics. Only images the target classifies correctly when clean count
+    (the ASR denominator); norms are also given over successful attacks only."""
     asr, denom = attack_success_rate(clean_pred, adv_pred, y)
+    valid = clean_pred == y
+    success = valid & (adv_pred != y)
     li, l2n = linf(x, x_adv), l2(x, x_adv)
     q = torch.tensor(queries, dtype=torch.float)
+
+    def stat(values, mask, fn):
+        return fn(values[mask]).item() if mask.any() else None
+
     return {
         "adv_accuracy": (adv_pred == y).float().mean().item(),
         "asr": asr,
         "asr_denominator": denom,
-        "linf_mean": li.mean().item(), "linf_median": li.median().item(),
-        "l2_mean": l2n.mean().item(), "l2_median": l2n.median().item(),
-        "queries_mean": q.mean().item(), "queries_median": q.median().item(),
-        "queries_total": int(q.sum().item()),
+        "n_success": int(success.sum().item()),
+        "linf_mean": stat(li, valid, torch.mean), "linf_median": stat(li, valid, torch.median),
+        "l2_mean": stat(l2n, valid, torch.mean), "l2_median": stat(l2n, valid, torch.median),
+        "linf_success_mean": stat(li, success, torch.mean),
+        "l2_success_mean": stat(l2n, success, torch.mean),
+        "queries_mean": stat(q, valid, torch.mean), "queries_median": stat(q, valid, torch.median),
+        "queries_success_mean": stat(q, success, torch.mean),
+        "queries_total": int(q[valid].sum().item()),
         "seconds": round(seconds, 2),
     }
 
 
+def pick_examples(clean_pred, adv_pred, y, n: int = 6) -> list[int]:
+    """Indices for example figures: successful attacks first, then failed ones."""
+    valid = (clean_pred == y).tolist()
+    fooled = (adv_pred != y).tolist()
+    wins = [i for i, (v, f) in enumerate(zip(valid, fooled)) if v and f]
+    losses = [i for i, (v, f) in enumerate(zip(valid, fooled)) if v and not f]
+    return (wins + losses)[:n]
+
+
 def run_ga(oracle, X, Y, eps, gens, pop):
-    advs, queries, histories = [], [], []
+    """GA attack per eval image. Images the target already misclassifies are not attacked."""
+    clean_pred = predict(oracle, X).argmax(1)
+    advs, queries, success, histories = [], [], [], []
     start = time.time()
     for i in range(len(X)):
-        qc = QueryCounter(oracle)
-        res = ga_attack(X[i], int(Y[i]), qc, eps=eps, pop=pop, gens=gens, seed=C.SEED + i)
+        if clean_pred[i] != Y[i]:
+            advs.append(X[i].clone()); queries.append(0); success.append(False); histories.append([])
+            continue
+        res = ga_attack(X[i], int(Y[i]), QueryCounter(oracle), eps=eps, pop=pop, gens=gens, seed=C.SEED + i)
         advs.append(res.x_adv)
         queries.append(res.queries)
+        success.append(res.success)
         histories.append(res.history)
         if (i + 1) % 10 == 0:
             log(f"    GA {i + 1}/{len(X)}")
-    return torch.stack(advs), queries, histories, time.time() - start
+    return torch.stack(advs), queries, success, histories, time.time() - start
 
 
 def run_gp(oracle, X_evolve, Y_evolve, X, eps, gens, pop):
@@ -97,8 +121,8 @@ def run_gp(oracle, X_evolve, Y_evolve, X, eps, gens, pop):
     tree, history = G.evolve_program(X_evolve, Y_evolve, qc, eps=eps, seed=C.SEED, pop=pop, gens=gens)
     evolve_queries = qc.queries
     x_adv = G.apply_program(tree, X, eps)
-    # cost per eval image: the one-off evolution cost shared across images, plus 1 query to apply
-    per_image = [evolve_queries / len(X) + 1] * len(X)
+    # GP pays its cost once (evolve_queries); attacking a new image then costs 1 query to check it.
+    per_image = [1] * len(X)
     return x_adv, tree, history, evolve_queries, per_image, time.time() - start
 
 
@@ -131,16 +155,19 @@ def run_all(n_eval: int = C.N_EVAL, ga_gens: int = C.GA_GENS, gp_gens: int = C.G
         metrics[target] = {"clean_eval_accuracy": (clean_pred == Y).float().mean().item()}
 
         log(f"GA attack on {target} ({len(X)} images)")
-        x_ga, q_ga, h_ga, secs = run_ga(oracle, X, Y, eps, ga_gens, ga_pop)
-        metrics[target]["ga"] = score(oracle, X, x_ga, Y, q_ga, secs)
-        viz.plot_examples(X, x_ga, fig_dir / f"examples_ga_{target}.png", clean_pred,
-                          predict(oracle, x_ga).argmax(1), title=f"GA attack on {target} (eps={eps})")
-        viz.plot_curve(h_ga, fig_dir / f"curve_ga_{target}.png", f"GA convergence on {target}",
-                       ylabel="best fitness (lower is better)")
+        x_ga, q_ga, s_ga, h_ga, secs = run_ga(oracle, X, Y, eps, ga_gens, ga_pop)
+        ga_pred = predict(oracle, x_ga).argmax(1)
+        metrics[target]["ga"] = summarise(X, x_ga, Y, clean_pred, ga_pred, q_ga, secs)
+        show = pick_examples(clean_pred, ga_pred, Y)
+        viz.plot_examples(X[show], x_ga[show], fig_dir / f"examples_ga_{target}.png", clean_pred[show],
+                          ga_pred[show], title=f"GA attack on {target} (eps={eps})")
+        viz.plot_curve([h for h in h_ga if h], fig_dir / f"curve_ga_{target}.png",
+                       f"GA convergence on {target}", ylabel="best fitness (lower is better)")
 
         log(f"GP evolution on {target} ({len(Xe)} evolve images)")
         x_gp, tree, h_gp, evolve_q, q_gp, secs = run_gp(oracle, Xe, Ye, X, eps, gp_gens, gp_pop)
-        metrics[target]["gp"] = score(oracle, X, x_gp, Y, q_gp, secs)
+        gp_pred = predict(oracle, x_gp).argmax(1)
+        metrics[target]["gp"] = summarise(X, x_gp, Y, clean_pred, gp_pred, q_gp, secs)
         evolve_adv = G.apply_program(tree, Xe, eps)
         evolve_pred = predict(oracle, Xe).argmax(1)
         metrics[target]["gp"]["evolve_set_asr"] = attack_success_rate(
@@ -149,10 +176,15 @@ def run_all(n_eval: int = C.N_EVAL, ga_gens: int = C.GA_GENS, gp_gens: int = C.G
         metrics[target]["gp"]["program"] = G.program_to_str(tree)
         metrics[target]["gp"]["program_size"] = len(tree)
         (out_dir / f"gp_program_{target}.txt").write_text(G.program_to_str(tree) + "\n")
-        viz.plot_examples(X, x_gp, fig_dir / f"examples_gp_{target}.png", clean_pred,
-                          predict(oracle, x_gp).argmax(1), title=f"GP attack on {target} (eps={eps})")
+        show = pick_examples(clean_pred, gp_pred, Y)
+        viz.plot_examples(X[show], x_gp[show], fig_dir / f"examples_gp_{target}.png", clean_pred[show],
+                          gp_pred[show], title=f"GP attack on {target} (eps={eps})")
         viz.plot_curve(h_gp, fig_dir / f"curve_gp_{target}.png", f"GP evolution on {target}",
                        ylabel="best fitness (higher is better)")
+        per_image = [{"index": int(eval_idx[i]), "label": int(Y[i]), "clean_correct": bool(clean_pred[i] == Y[i]),
+                      "ga_success": bool(s_ga[i]), "ga_queries": q_ga[i],
+                      "gp_success": bool(clean_pred[i] == Y[i] and gp_pred[i] != Y[i])} for i in range(len(X))]
+        (out_dir / f"per_image_{target}.json").write_text(json.dumps(per_image, indent=1))
         adv_sets[target] = {"ga": x_ga, "gp": x_gp}
         torch.save(adv_sets[target], out_dir / f"adv_{target}.pt")
 
@@ -175,8 +207,10 @@ def run_all(n_eval: int = C.N_EVAL, ga_gens: int = C.GA_GENS, gp_gens: int = C.G
 
 
 def write_csv(metrics: dict, path: Path) -> None:
-    fields = ["target", "attack", "adv_accuracy", "asr", "asr_denominator", "linf_mean", "linf_median",
-              "l2_mean", "l2_median", "queries_mean", "queries_median", "queries_total", "seconds"]
+    fields = ["target", "attack", "adv_accuracy", "asr", "asr_denominator", "n_success",
+              "linf_mean", "linf_median", "l2_mean", "l2_median", "linf_success_mean", "l2_success_mean",
+              "queries_mean", "queries_median", "queries_success_mean", "queries_total",
+              "evolve_queries", "evolve_set_asr", "program", "seconds"]
     with path.open("w", newline="") as f:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
@@ -195,7 +229,6 @@ def main():
     p.add_argument("--quick", action="store_true", help="10 images, small GA/GP budgets")
     p.add_argument("--out", type=Path, default=None)
     a = p.parse_args()
-    torch.set_num_threads(max(1, torch.get_num_threads()))
     out = a.out or (C.RESULTS_DIR if a.eps == C.EPS else C.RESULTS_DIR / f"eps_{a.eps}")
     if a.quick:
         run_all(n_eval=10, ga_gens=20, gp_gens=5, eps=a.eps, out_dir=out / "quick", gp_pop=30, n_evolve=30)

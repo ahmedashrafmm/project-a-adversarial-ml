@@ -35,3 +35,7 @@ def test_runner_smoke(tmp_path):
     assert (tmp_path / "metrics.csv").exists()
     assert (tmp_path / "gp_program_baseline.txt").exists()
     assert list((tmp_path / "figures").glob("*.png"))
+    header = (tmp_path / "metrics.csv").read_text().splitlines()[0].split(",")
+    assert {"evolve_queries", "evolve_set_asr", "n_success", "linf_success_mean"} <= set(header)
+    assert (tmp_path / "per_image_baseline.json").exists()
+    assert saved["baseline"]["gp"]["queries_mean"] == 1

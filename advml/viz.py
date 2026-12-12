@@ -55,20 +55,31 @@ def plot_curve(histories, path: Path, title: str, ylabel: str = "best fitness") 
     plt.close(fig)
 
 
+TARGETS = ["baseline", "ensemble_soft"]
+
+
+def summary_values(metrics: dict) -> dict:
+    """Clean accuracy on the FULL test set (the eval set was picked from images the baseline
+    gets right, so its clean accuracy is biased) and adversarial accuracy on the eval set."""
+    return {
+        "clean": [metrics["clean_accuracy"][t] for t in TARGETS],
+        "ga": [metrics[t]["ga"]["adv_accuracy"] for t in TARGETS],
+        "gp": [metrics[t]["gp"]["adv_accuracy"] for t in TARGETS],
+    }
+
+
 def plot_summary_bars(metrics: dict, path: Path) -> None:
-    """Clean vs adversarial accuracy on the eval set, per target and attack."""
-    targets = ["baseline", "ensemble_soft"]
-    groups = ["clean", "ga", "gp"]
+    """Clean vs adversarial accuracy, per target and attack."""
+    targets = TARGETS
+    values = summary_values(metrics)
+    labels = {"clean": "clean (full test set)", "ga": "after GA attack", "gp": "after GP attack"}
     fig, ax = plt.subplots(figsize=(7, 4))
     width = 0.25
-    for j, g in enumerate(groups):
-        vals = [metrics[t]["clean_eval_accuracy"] if g == "clean" else metrics[t][g]["adv_accuracy"]
-                for t in targets]
-        bars = ax.bar(np.arange(len(targets)) + (j - 1) * width, vals, width,
-                      label={"clean": "clean", "ga": "after GA attack", "gp": "after GP attack"}[g])
+    for j, g in enumerate(["clean", "ga", "gp"]):
+        bars = ax.bar(np.arange(len(targets)) + (j - 1) * width, values[g], width, label=labels[g])
         ax.bar_label(bars, fmt="%.2f", fontsize=8)
     ax.set_xticks(range(len(targets)), ["Baseline CNN", "Ensemble (soft vote)"])
-    ax.set_ylabel("accuracy on eval set")
+    ax.set_ylabel("accuracy")
     ax.set_ylim(0, 1.1)
     ax.legend()
     ax.set_title("Robustness: clean vs adversarial accuracy")
