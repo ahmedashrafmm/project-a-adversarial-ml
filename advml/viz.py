@@ -55,7 +55,9 @@ def plot_curve(histories, path: Path, title: str, ylabel: str = "best fitness") 
     plt.close(fig)
 
 
-TARGETS = ["baseline", "ensemble_soft"]
+TARGETS = ["baseline", "wide_cnn", "mlp", "ensemble_soft"]
+TARGET_NAMES = ["Baseline CNN", "WideCNN", "MLP", "Ensemble\n(soft vote)"]
+ATTACKS = ["random", "ga", "gp"]
 
 
 def summary_values(metrics: dict) -> dict:
@@ -63,8 +65,7 @@ def summary_values(metrics: dict) -> dict:
     gets right, so its clean accuracy is biased) and adversarial accuracy on the eval set."""
     return {
         "clean": [metrics["clean_accuracy"][t] for t in TARGETS],
-        "ga": [metrics[t]["ga"]["adv_accuracy"] for t in TARGETS],
-        "gp": [metrics[t]["gp"]["adv_accuracy"] for t in TARGETS],
+        **{a: [metrics[t][a]["adv_accuracy"] for t in TARGETS] for a in ATTACKS},
     }
 
 
@@ -72,16 +73,19 @@ def plot_summary_bars(metrics: dict, path: Path) -> None:
     """Clean vs adversarial accuracy, per target and attack."""
     targets = TARGETS
     values = summary_values(metrics)
-    labels = {"clean": "clean (full test set)", "ga": "after GA attack", "gp": "after GP attack"}
-    fig, ax = plt.subplots(figsize=(7, 4))
-    width = 0.25
-    for j, g in enumerate(["clean", "ga", "gp"]):
-        bars = ax.bar(np.arange(len(targets)) + (j - 1) * width, values[g], width, label=labels[g])
-        ax.bar_label(bars, fmt="%.2f", fontsize=8)
-    ax.set_xticks(range(len(targets)), ["Baseline CNN", "Ensemble (soft vote)"])
+    labels = {"clean": "clean (full test set)", "random": "after random noise (baseline attack)",
+              "ga": "after GA attack", "gp": "after GP attack"}
+    groups = ["clean", *ATTACKS]
+    fig, ax = plt.subplots(figsize=(10, 4.5))
+    width = 0.2
+    for j, g in enumerate(groups):
+        offset = (j - (len(groups) - 1) / 2) * width
+        bars = ax.bar(np.arange(len(targets)) + offset, values[g], width, label=labels[g])
+        ax.bar_label(bars, fmt="%.2f", fontsize=7)
+    ax.set_xticks(range(len(targets)), TARGET_NAMES)
     ax.set_ylabel("accuracy")
-    ax.set_ylim(0, 1.1)
-    ax.legend()
+    ax.set_ylim(0, 1.15)
+    ax.legend(fontsize=8, ncols=2, loc="upper center")
     ax.set_title("Robustness: clean vs adversarial accuracy")
     fig.tight_layout()
     fig.savefig(path, dpi=120)

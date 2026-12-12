@@ -20,6 +20,7 @@ from advml import config as C  # noqa: E402
 from advml import viz  # noqa: E402
 from advml.attacks import gp as G  # noqa: E402
 from advml.attacks.ga import ga_attack  # noqa: E402
+from advml.attacks.random_noise import random_attack  # noqa: E402
 from advml.data import load_fashion_mnist, select_indices  # noqa: E402
 from advml.ensemble import hard_vote, soft_vote  # noqa: E402
 from advml.metrics import accuracy, attack_success_rate, l2, linf  # noqa: E402
@@ -27,7 +28,10 @@ from advml.models import MLP, SmallCNN, WideCNN, to_oracle  # noqa: E402
 from advml.oracle import QueryCounter  # noqa: E402
 from advml.seed import set_seed  # noqa: E402
 
-ATTACKED_TARGETS = ["baseline", "ensemble_soft"]
+# Every model is attacked directly so the ensemble can be compared with each of its members.
+# The hard-vote ensemble outputs one-hot labels (no gradient-like signal for the GA), so it is
+# only evaluated with transferred adversarial examples.
+ATTACKED_TARGETS = ["baseline", "wide_cnn", "mlp", "ensemble_soft"]
 
 
 def log(msg: str) -> None:
@@ -96,8 +100,9 @@ def pick_examples(clean_pred, adv_pred, y, n: int = 6) -> list[int]:
     return (wins + losses)[:n]
 
 
-def run_ga(oracle, X, Y, eps, gens, pop):
-    """GA attack per eval image. Images the target already misclassifies are not attacked."""
+def _run_per_image(attack, oracle, X, Y, label):
+    """Run a per-image attack on each eval image. Images the target already misclassifies
+    are not attacked."""
     clean_pred = predict(oracle, X).argmax(1)
     advs, queries, success, histories = [], [], [], []
     start = time.time()
@@ -105,14 +110,27 @@ def run_ga(oracle, X, Y, eps, gens, pop):
         if clean_pred[i] != Y[i]:
             advs.append(X[i].clone()); queries.append(0); success.append(False); histories.append([])
             continue
-        res = ga_attack(X[i], int(Y[i]), QueryCounter(oracle), eps=eps, pop=pop, gens=gens, seed=C.SEED + i)
+        res = attack(X[i], int(Y[i]), QueryCounter(oracle), C.SEED + i)
         advs.append(res.x_adv)
         queries.append(res.queries)
         success.append(res.success)
         histories.append(res.history)
-        if (i + 1) % 10 == 0:
-            log(f"    GA {i + 1}/{len(X)}")
+        if (i + 1) % 25 == 0:
+            log(f"    {label} {i + 1}/{len(X)}")
     return torch.stack(advs), queries, success, histories, time.time() - start
+
+
+def run_ga(oracle, X, Y, eps, gens, pop):
+    """GA attack per eval image."""
+    return _run_per_image(lambda x, y, qc, seed: ga_attack(x, y, qc, eps=eps, pop=pop, gens=gens, seed=seed),
+                          oracle, X, Y, "GA")
+
+
+def run_random(oracle, X, Y, eps, budget, batch):
+    """Random sign-noise baseline attack per eval image, with the same query budget as the GA."""
+    return _run_per_image(lambda x, y, qc, seed: random_attack(x, y, qc, eps=eps, budget=budget,
+                                                               batch=batch, seed=seed),
+                          oracle, X, Y, "Random")
 
 
 def run_gp(oracle, X_evolve, Y_evolve, X, eps, gens, pop):
@@ -154,6 +172,14 @@ def run_all(n_eval: int = C.N_EVAL, ga_gens: int = C.GA_GENS, gp_gens: int = C.G
         clean_pred = predict(oracle, X).argmax(1)
         metrics[target] = {"clean_eval_accuracy": (clean_pred == Y).float().mean().item()}
 
+        log(f"Random-noise baseline attack on {target} ({len(X)} images)")
+        x_rn, q_rn, s_rn, _, secs = run_random(oracle, X, Y, eps, ga_pop * ga_gens, ga_pop)
+        rn_pred = predict(oracle, x_rn).argmax(1)
+        metrics[target]["random"] = summarise(X, x_rn, Y, clean_pred, rn_pred, q_rn, secs)
+        show = pick_examples(clean_pred, rn_pred, Y)
+        viz.plot_examples(X[show], x_rn[show], fig_dir / f"examples_random_{target}.png", clean_pred[show],
+                          rn_pred[show], title=f"Random-noise baseline on {target} (eps={eps})")
+
         log(f"GA attack on {target} ({len(X)} images)")
         x_ga, q_ga, s_ga, h_ga, secs = run_ga(oracle, X, Y, eps, ga_gens, ga_pop)
         ga_pred = predict(oracle, x_ga).argmax(1)
@@ -182,6 +208,7 @@ def run_all(n_eval: int = C.N_EVAL, ga_gens: int = C.GA_GENS, gp_gens: int = C.G
         viz.plot_curve(h_gp, fig_dir / f"curve_gp_{target}.png", f"GP evolution on {target}",
                        ylabel="best fitness (higher is better)")
         per_image = [{"index": int(eval_idx[i]), "label": int(Y[i]), "clean_correct": bool(clean_pred[i] == Y[i]),
+                      "random_success": bool(s_rn[i]), "random_queries": q_rn[i],
                       "ga_success": bool(s_ga[i]), "ga_queries": q_ga[i],
                       "gp_success": bool(clean_pred[i] == Y[i] and gp_pred[i] != Y[i])} for i in range(len(X))]
         (out_dir / f"per_image_{target}.json").write_text(json.dumps(per_image, indent=1))
@@ -215,7 +242,7 @@ def write_csv(metrics: dict, path: Path) -> None:
         w = csv.DictWriter(f, fieldnames=fields, extrasaction="ignore")
         w.writeheader()
         for target in ATTACKED_TARGETS:
-            for attack in ("ga", "gp"):
+            for attack in ("random", "ga", "gp"):
                 w.writerow({"target": target, "attack": attack, **metrics[target][attack]})
         for target, row in metrics["transfer"].items():
             for attack in ("ga", "gp"):

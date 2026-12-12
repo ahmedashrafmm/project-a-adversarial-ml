@@ -27,8 +27,8 @@ def test_runner_smoke(tmp_path):
     metrics = run_all(n_eval=4, ga_gens=2, gp_gens=2, eps=0.1, out_dir=tmp_path, gp_pop=6, n_evolve=4)
     saved = json.loads((tmp_path / "metrics.json").read_text())
     assert saved == json.loads(json.dumps(metrics))
-    for target in ("baseline", "ensemble_soft"):
-        for attack in ("ga", "gp"):
+    for target in ("baseline", "wide_cnn", "mlp", "ensemble_soft"):
+        for attack in ("random", "ga", "gp"):
             assert METRIC_FIELDS <= set(saved[target][attack]), (target, attack)
     assert "clean_accuracy" in saved
     assert set(saved["transfer"]) >= {"wide_cnn", "mlp", "ensemble_soft", "ensemble_hard"}
@@ -38,4 +38,6 @@ def test_runner_smoke(tmp_path):
     header = (tmp_path / "metrics.csv").read_text().splitlines()[0].split(",")
     assert {"evolve_queries", "evolve_set_asr", "n_success", "linf_success_mean"} <= set(header)
     assert (tmp_path / "per_image_baseline.json").exists()
+    assert (tmp_path / "per_image_mlp.json").exists()
+    assert (tmp_path / "figures" / "examples_random_baseline.png").exists()
     assert saved["baseline"]["gp"]["queries_mean"] == 1

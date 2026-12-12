@@ -3,6 +3,7 @@ GA skipping images the target already gets wrong, and example selection."""
 import sys
 from pathlib import Path
 
+import pytest
 import torch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / "scripts"))
@@ -67,14 +68,18 @@ def test_pick_examples_prefers_successes():
 
 
 def test_summary_bars_use_full_test_clean_accuracy():
-    from advml.viz import summary_values
+    from advml.viz import TARGETS, summary_values
 
-    metrics = {
-        "clean_accuracy": {"baseline": 0.907, "ensemble_soft": 0.919},
-        "baseline": {"clean_eval_accuracy": 1.0, "ga": {"adv_accuracy": 0.14}, "gp": {"adv_accuracy": 0.63}},
-        "ensemble_soft": {"clean_eval_accuracy": 0.99, "ga": {"adv_accuracy": 0.19}, "gp": {"adv_accuracy": 0.68}},
-    }
+    assert TARGETS == ["baseline", "wide_cnn", "mlp", "ensemble_soft"]
+    clean = {"baseline": 0.907, "wide_cnn": 0.927, "mlp": 0.871, "ensemble_soft": 0.919}
+    metrics = {"clean_accuracy": clean}
+    for k, t in enumerate(TARGETS):
+        metrics[t] = {"clean_eval_accuracy": 1.0,
+                      "random": {"adv_accuracy": 0.9 + k / 100},
+                      "ga": {"adv_accuracy": 0.1 + k / 100},
+                      "gp": {"adv_accuracy": 0.6 + k / 100}}
     vals = summary_values(metrics)
-    assert vals["clean"] == [0.907, 0.919]
-    assert vals["ga"] == [0.14, 0.19]
-    assert vals["gp"] == [0.63, 0.68]
+    assert vals["clean"] == [0.907, 0.927, 0.871, 0.919]
+    assert vals["random"] == pytest.approx([0.9, 0.91, 0.92, 0.93])
+    assert vals["ga"] == pytest.approx([0.1, 0.11, 0.12, 0.13])
+    assert vals["gp"] == pytest.approx([0.6, 0.61, 0.62, 0.63])
