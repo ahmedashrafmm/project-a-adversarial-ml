@@ -41,3 +41,26 @@ def random_attack(x: torch.Tensor, y: int, oracle: QueryCounter, eps: float,
 
 def _img(flat: np.ndarray) -> torch.Tensor:
     return torch.from_numpy(flat).reshape(1, 28, 28)
+
+
+def single_try_random(oracle, X: torch.Tensor, Y: torch.Tensor, eps: float, tries: int = 20,
+                      seed: int = C.SEED) -> dict:
+    """Equal-cost reference for GP: ONE random +-eps pattern per image (1 query per image).
+
+    Repeated `tries` times with independent noise; returns the mean and spread of the attack
+    success rate (over images the model gets right when clean) and of adversarial accuracy.
+    """
+    from advml.metrics import attack_success_rate
+
+    rng = np.random.default_rng(seed)
+    with torch.no_grad():
+        clean_pred = oracle(X).argmax(1)
+    asrs, accs, denom = [], [], int((clean_pred == Y).sum().item())
+    for _ in range(tries):
+        noise = torch.from_numpy(rng.choice([-eps, eps], size=tuple(X.shape)).astype(np.float32))
+        with torch.no_grad():
+            adv_pred = oracle((X + noise).clamp(0.0, 1.0)).argmax(1)
+        asrs.append(attack_success_rate(clean_pred, adv_pred, Y)[0])
+        accs.append((adv_pred == Y).float().mean().item())
+    return {"asr_mean": float(np.mean(asrs)), "asr_std": float(np.std(asrs)), "asr_denominator": denom,
+            "adv_accuracy_mean": float(np.mean(accs)), "tries": tries, "queries_per_image": 1}

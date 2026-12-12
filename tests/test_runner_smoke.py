@@ -39,5 +39,8 @@ def test_runner_smoke(tmp_path):
     assert {"evolve_queries", "evolve_set_asr", "n_success", "linf_success_mean"} <= set(header)
     assert (tmp_path / "per_image_baseline.json").exists()
     assert (tmp_path / "per_image_mlp.json").exists()
+    for target in ("baseline", "wide_cnn", "mlp", "ensemble_soft"):
+        assert saved[target]["random_1try"]["queries_per_image"] == 1
+    assert "random_1try" in (tmp_path / "metrics.csv").read_text()
     assert (tmp_path / "figures" / "examples_random_baseline.png").exists()
     assert saved["baseline"]["gp"]["queries_mean"] == 1

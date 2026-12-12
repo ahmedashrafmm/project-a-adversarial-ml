@@ -20,7 +20,7 @@ from advml import config as C  # noqa: E402
 from advml import viz  # noqa: E402
 from advml.attacks import gp as G  # noqa: E402
 from advml.attacks.ga import ga_attack  # noqa: E402
-from advml.attacks.random_noise import random_attack  # noqa: E402
+from advml.attacks.random_noise import random_attack, single_try_random  # noqa: E402
 from advml.data import load_fashion_mnist, select_indices  # noqa: E402
 from advml.ensemble import hard_vote, soft_vote  # noqa: E402
 from advml.metrics import accuracy, attack_success_rate, l2, linf  # noqa: E402
@@ -176,6 +176,8 @@ def run_all(n_eval: int = C.N_EVAL, ga_gens: int = C.GA_GENS, gp_gens: int = C.G
         x_rn, q_rn, s_rn, _, secs = run_random(oracle, X, Y, eps, ga_pop * ga_gens, ga_pop)
         rn_pred = predict(oracle, x_rn).argmax(1)
         metrics[target]["random"] = summarise(X, x_rn, Y, clean_pred, rn_pred, q_rn, secs)
+        # equal-cost reference for GP (1 query per image), averaged over 20 independent tries
+        metrics[target]["random_1try"] = single_try_random(oracle, X, Y, eps, tries=20, seed=C.SEED)
         show = pick_examples(clean_pred, rn_pred, Y)
         viz.plot_examples(X[show], x_rn[show], fig_dir / f"examples_random_{target}.png", clean_pred[show],
                           rn_pred[show], title=f"Random-noise baseline on {target} (eps={eps})")
@@ -244,6 +246,10 @@ def write_csv(metrics: dict, path: Path) -> None:
         for target in ATTACKED_TARGETS:
             for attack in ("random", "ga", "gp"):
                 w.writerow({"target": target, "attack": attack, **metrics[target][attack]})
+            one = metrics[target]["random_1try"]
+            w.writerow({"target": target, "attack": "random_1try (mean of 20 single tries)",
+                        "adv_accuracy": one["adv_accuracy_mean"], "asr": one["asr_mean"],
+                        "asr_denominator": one["asr_denominator"], "queries_mean": 1, "queries_median": 1})
         for target, row in metrics["transfer"].items():
             for attack in ("ga", "gp"):
                 w.writerow({"target": f"{target} (transfer from baseline)", "attack": attack, **row[attack]})

@@ -71,6 +71,7 @@ python3 -m venv .venv
 - Each try adds random ±eps to every pixel.
 - It has the same budget as the GA (5,000 queries) and stops at the first success.
 - It shows how much of each attack's success is due to search rather than noise.
+- **Equal-cost check for GP (`random_1try`):** one random ±eps pattern per image (1 query, the same as applying an evolved GP program), repeated 20 times. The mean and standard deviation of the success rate are reported.
 
 ### GA attack (`advml/attacks/ga.py`)
 - **Chromosome:** a perturbation δ ∈ [−eps, eps]^784, one gene per pixel.
