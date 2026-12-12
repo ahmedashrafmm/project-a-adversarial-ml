@@ -5,3 +5,4 @@ data/
 models/
 results/
 .pytest_cache/
+results_run.log
