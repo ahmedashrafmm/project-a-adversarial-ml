@@ -1,6 +1,25 @@
 # Adversarial Attacks and Robustness Evaluation (Project A)
 
+**Author:** Ahmed Ashraf Mohamed (ID 320230075)
+
 This project attacks image classifiers with a **Genetic Algorithm (GA)** and with **Genetic Programming (GP)**, and tests whether an **ensemble** of classifiers is more robust. It uses Fashion-MNIST.
+
+The full write-up is in [`Project_A_Report.docx`](Project_A_Report.docx).
+
+## Results at a glance
+
+Attack success rate: the share of correctly classified images that each attack made the model get wrong. Measured on 100 test images with a perturbation limit of L∞ ≤ 0.1.
+
+| Model | Clean accuracy | Random, 1 try | GP (1 query, unseen images) | Random search (≤ 5,000 queries) | GA (≤ 5,000 queries) |
+|---|---|---|---|---|---|
+| Baseline CNN | 90.7% | 8% | 37% | 48% | **86%** |
+| WideCNN | 92.7% | 21% | 55% | 66% | **91%** |
+| MLP | 87.1% | 10% | 38% | 26% | **76%** |
+| Ensemble (soft vote) | 91.9% | 8% | 32% | 38% | **81%** |
+
+- **GA vs random search:** the GA is the strongest attack on every model and beats random search with the same query budget.
+- **GP vs random noise at equal cost:** each GP program is evolved once, then costs 1 query per new image. At that cost it is 2.5–4.7× more successful than one random-noise try.
+- **Ensemble:** it is more robust than both CNNs while keeping high clean accuracy, but a direct GA attack still fools it on 81% of images.
 
 Every attack is **black-box**: it only sees the model's output probabilities, and each image sent to the model counts as one query. The attacks therefore run unchanged against a single model or the ensemble.
 
@@ -22,6 +41,9 @@ python3 -m venv .venv
 
 # 2. Run every attack on every model and write all metrics and figures (about 15 minutes)
 .venv/bin/python scripts/run_experiments.py --eps 0.1
+
+# 3. Success-rate-vs-queries figure, from the saved per-image results (a few seconds)
+.venv/bin/python scripts/plot_success_vs_queries.py
 
 # Optional: another perturbation limit (results go to results/eps_0.2/)
 .venv/bin/python scripts/run_experiments.py --eps 0.2
@@ -47,7 +69,8 @@ python3 -m venv .venv
 | `advml/attacks/gp.py` | GP attack (one evolved image-transformation program for all images) |
 | `advml/metrics.py` | L∞ / L2 norms, accuracy, attack success rate |
 | `advml/viz.py` | Example images, convergence curves, summary chart |
-| `scripts/` | `train_models.py`, `run_experiments.py` |
+| `scripts/` | `train_models.py`, `run_experiments.py`, `plot_success_vs_queries.py` |
+| `Project_A_Report.docx` | The project report |
 | `tests/` | Unit tests plus an end-to-end smoke test |
 
 ## Experimental setup
@@ -103,7 +126,7 @@ python3 -m venv .venv
 | `per_image_<model>.json` | Per-image success and query counts for each attack |
 | `gp_program_<model>.txt` | The best evolved GP program for each model |
 | `adv_<model>.pt` | The adversarial images (PyTorch tensors) |
-| `figures/` | Original / adversarial / difference examples, GA and GP convergence curves, summary accuracy chart |
+| `figures/` | Original / adversarial / difference examples for every attack and model, GA and GP convergence curves, summary accuracy chart, success rate vs queries (`success_vs_queries.png`) |
 | `eval_indices.json`, `evolve_indices.json`, `clean_accuracy.json` | Written by `train_models.py` |
 
 ## Reproducibility
